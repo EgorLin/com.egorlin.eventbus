@@ -1,9 +1,9 @@
-using System;
-
 namespace EgorLin.EventBus.Containers
 {
-	public interface IEventContainer
-	{
-		void RemoveRaw(Action callback);
-	}
+    internal interface IEventContainer
+    {
+        int ListenerCount { get; }
+        void Remove(int token);
+        void Clear();
+    }
 }

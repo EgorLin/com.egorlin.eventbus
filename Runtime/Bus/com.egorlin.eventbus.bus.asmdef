@@ -1,6 +1,6 @@
 {
     "name": "com.egorlin.eventbus.bus",
-    "rootNamespace": "",
+    "rootNamespace": "EgorLin.EventBus.Bus",
     "references": [
         "GUID:8b2e4327d97bafadf82241b2c3ab2482",
         "GUID:a15fe915de824bdd94b1a3055d6d3b2d",
@@ -14,5 +14,5 @@
     "autoReferenced": true,
     "defineConstraints": [],
     "versionDefines": [],
-    "noEngineReferences": false
+    "noEngineReferences": true
 }

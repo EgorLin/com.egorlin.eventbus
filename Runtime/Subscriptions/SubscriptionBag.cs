@@ -1,36 +1,61 @@
-using EgorLin.EventBus.Pools;
+using System;
+using System.Collections.Generic;
 
 namespace EgorLin.EventBus.Subscriptions
 {
-	public struct SubscriptionBag
-	{
-        private readonly PooledFastList<IEventSubscription> _subscriptions;
+    public sealed class SubscriptionBag : IDisposable
+    {
+        private readonly List<EventSubscription> _subscriptions;
+        private bool _disposed;
 
-        public static SubscriptionBag Create()
+        public SubscriptionBag(int initialCapacity = 4)
         {
-            var subscriptions = PoolFastList<IEventSubscription>.Spawn();
-            
-            return new SubscriptionBag(subscriptions);
+            if (initialCapacity < 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(initialCapacity));
+            }
+
+            _subscriptions = new List<EventSubscription>(initialCapacity);
         }
 
-        private SubscriptionBag(PooledFastList<IEventSubscription> subscriptions)
-        {
-            _subscriptions = subscriptions;
-        }
+        public int Count => _subscriptions.Count;
 
-        public void Add(IEventSubscription subscription)
+        public bool IsDisposed => _disposed;
+
+        public void Add(EventSubscription subscription)
         {
+            if (_disposed)
+            {
+                throw new ObjectDisposedException(nameof(SubscriptionBag));
+            }
+
+            if (!subscription.IsValid)
+            {
+                return;
+            }
+
             _subscriptions.Add(subscription);
         }
 
-        public void Release()
+        public void Clear()
         {
-            foreach (var subscription in _subscriptions)
+            for (var i = _subscriptions.Count - 1; i >= 0; i--)
             {
-                subscription.Release();
+                _subscriptions[i].Dispose();
             }
-            
-            PoolFastList<IEventSubscription>.Recycle(_subscriptions);
+
+            _subscriptions.Clear();
+        }
+
+        public void Dispose()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            Clear();
         }
     }
 }

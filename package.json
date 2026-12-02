@@ -1,6 +1,6 @@
 {
   "name": "com.egorlin.eventbus",
-  "version": "1.0.4",
+  "version": "2.0.0",
   "displayName": "Event Bus",
   "description": "Event Bus",
   "unity": "6000.3",

@@ -1,58 +1,46 @@
 using System;
 using EgorLin.EventBus.Containers;
-using EgorLin.EventBus.Pools;
 
 namespace EgorLin.EventBus.Subscriptions
 {
-    public class EventSubscription<T> : IEventSubscription
+    public readonly struct EventSubscription : IDisposable, IEquatable<EventSubscription>
     {
-        private EventContainer<T> Container;
-        private Action<T> Callback;
+        private readonly IEventContainer _container;
+        private readonly int _token;
 
-        internal static EventSubscription<T> Create(EventContainer<T> container, Action<T> callback)
+        internal EventSubscription(IEventContainer container, int token)
         {
-            var subscription = PoolClass<EventSubscription<T>>.Spawn();
-            
-            subscription.Container = container;
-            subscription.Callback = callback;
-
-            return subscription;
+            _container = container;
+            _token = token;
         }
 
-        public void Release()
-        {
-            Container.Remove(Callback);
-            
-            Container = null;
-            Callback = null;
-            
-            PoolClass<EventSubscription<T>>.Recycle(this);
-        }
-    }
-    
-    public class EventSubscription : IEventSubscription
-    {
-        private EventContainer Container;
-        private Action Callback;
+        public bool IsValid => _container != null && _token > 0;
 
-        internal static EventSubscription Create(EventContainer container, Action callback)
+        public void Dispose()
         {
-            var subscription = PoolClass<EventSubscription>.Spawn();
-            
-            subscription.Container = container;
-            subscription.Callback = callback;
-
-            return subscription;
+            _container?.Remove(_token);
         }
 
-        public void Release()
+        public bool Equals(EventSubscription other)
         {
-            Container.Remove(Callback);
-            
-            Container = null;
-            Callback = null;
-            
-            PoolClass<EventSubscription>.Recycle(this);
+            return ReferenceEquals(_container, other._container) && _token == other._token;
         }
+
+        public override bool Equals(object obj)
+        {
+            return obj is EventSubscription other && Equals(other);
+        }
+
+        public override int GetHashCode()
+        {
+            unchecked
+            {
+                return ((_container != null ? _container.GetHashCode() : 0) * 397) ^ _token;
+            }
+        }
+
+        public static bool operator ==(EventSubscription left, EventSubscription right) => left.Equals(right);
+
+        public static bool operator !=(EventSubscription left, EventSubscription right) => !left.Equals(right);
     }
 }

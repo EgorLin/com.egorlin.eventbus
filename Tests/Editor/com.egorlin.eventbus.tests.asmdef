@@ -1,0 +1,25 @@
+{
+    "name": "com.egorlin.eventbus.tests",
+    "rootNamespace": "EgorLin.EventBus.Tests",
+    "references": [
+        "GUID:8b2e4327d97bafadf82241b2c3ab2482",
+        "GUID:6ecbcf1f345e4f2db60a04f813687a0e",
+        "GUID:a15fe915de824bdd94b1a3055d6d3b2d",
+        "GUID:c6ae0b8471854376bc15b3e70cf97edb"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": true
+}

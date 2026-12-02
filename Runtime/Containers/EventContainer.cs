@@ -3,262 +3,425 @@ using System.Runtime.CompilerServices;
 
 namespace EgorLin.EventBus.Containers
 {
-	internal sealed class EventContainer<T> : IEventContainer
-	{
-		private Action<T>[] _listeners = new Action<T>[1];
-		private int _countListeners;
+    internal delegate void StatefulEventInvoker<T>(Delegate callback, object state, in T value);
 
-		private Action<T>[] _listenersInvoking = Array.Empty<Action<T>>();
-		private int _countListenersInvoking;
+    internal static class StatefulInvoker<TState, T> where TState : class
+    {
+        public static readonly StatefulEventInvoker<T> Invoke = Execute;
 
-		private int _depthInvokingListeners;
+        private static void Execute(Delegate callback, object state, in T value)
+        {
+            ((EventCallback<TState, T>)callback)((TState)state, in value);
+        }
+    }
 
-		public void Add(Action<T> callback)
-		{
-			EnsureListenersCapacity();
-			
-			_listeners[_countListeners] = callback;
-			
-			_countListeners += 1;
-		}
+    internal static class StatefulInvoker<TState> where TState : class
+    {
+        public static readonly Action<Delegate, object> Invoke = Execute;
 
-		public void Remove(Action<T> callback)
-		{
-			for (var indexListener = _countListeners - 1; indexListener >= 0; indexListener--)
-			{
-				if (_listeners[indexListener] != callback)
-				{
-					continue;
-				}
+        private static void Execute(Delegate callback, object state)
+        {
+            ((Action<TState>)callback)((TState)state);
+        }
+    }
 
-				_countListeners -= 1;
-				_listeners[indexListener] = _listeners[_countListeners];
-				_listeners[_countListeners] = null;
-				
-				return;
-			}
-			
-			if (_depthInvokingListeners > 0)
-			{
-				for (int indexInvoking = _countListenersInvoking - 1; indexInvoking >= 0; indexInvoking--)
-				{
-					if (_listenersInvoking[indexInvoking] != callback)
-					{
-						continue;
-					}
-					
-					_listenersInvoking[indexInvoking] = null;
+    internal sealed class EventContainer<T> : IEventContainer
+    {
+        private struct Entry
+        {
+            public int Token;
+            public EventCallback<T> Callback;
+            public Delegate StateCallback;
+            public object State;
+            public StatefulEventInvoker<T> Invoker;
+        }
 
-					return;
-				}
-			}
-		}
+        private Entry[] _entries = new Entry[2];
+        private int _count;
+        private int _activeCount;
+        private int _nextToken;
+        private int _invokeDepth;
+        private bool _hasRemovals;
 
-		public void RemoveRaw(Action callback)
-		{
-			if (callback is Action<T> typed)
-			{
-				Remove(typed);
-			}
-		}
+        public int ListenerCount => _activeCount;
 
-		public void Invoke(T value)
-		{
-			SwapToInvoking();
-			
-			_depthInvokingListeners += 1;
-			
-			try
-			{
-				for (var indexInvoking = 0; indexInvoking < _countListenersInvoking; indexInvoking++)
-				{
-					_listenersInvoking[indexInvoking]?.Invoke(value);
-				}
-			}
-			finally
-			{
-				_depthInvokingListeners -= 1;
-				
-				if (_depthInvokingListeners <= 0)
-				{
-					SwapFromInvoking();
-				}
-			}
-		}
+        public int Add(EventCallback<T> callback)
+        {
+            if (callback == null)
+            {
+                throw new ArgumentNullException(nameof(callback));
+            }
 
-		[MethodImpl(MethodImplOptions.AggressiveInlining)]
-		private void SwapToInvoking()
-		{
-			(_listeners, _listenersInvoking) = (_listenersInvoking, _listeners);
-			(_countListeners, _countListenersInvoking) = (0, _countListeners);
+            EnsureCapacity();
 
-			if (_listeners.Length < _countListenersInvoking)
-			{
-				_listeners = new Action<T>[_countListenersInvoking];
-			}
-		}
+            var token = ++_nextToken;
+            _entries[_count++] = new Entry
+            {
+                Token = token,
+                Callback = callback
+            };
+            _activeCount++;
 
-		[MethodImpl(MethodImplOptions.AggressiveInlining)]
-		private void SwapFromInvoking()
-		{
-			for (int indexInvoking = 0; indexInvoking < _countListenersInvoking; indexInvoking++)
-			{
-				if (_listenersInvoking[indexInvoking] == null)
-				{
-					continue;
-				}
-				
-				EnsureListenersCapacity();
-				
-				_listeners[_countListeners] = _listenersInvoking[indexInvoking];
-				_listenersInvoking[indexInvoking] = null;
+            return token;
+        }
 
-				_countListeners += 1;
-			}
-			
-			_countListenersInvoking = 0;
-		}
+        public int Add<TState>(TState state, EventCallback<TState, T> callback) where TState : class
+        {
+            if (callback == null)
+            {
+                throw new ArgumentNullException(nameof(callback));
+            }
 
-		[MethodImpl(MethodImplOptions.AggressiveInlining)]
-		private void EnsureListenersCapacity()
-		{
-			if (_countListeners < _listeners.Length)
-			{
-				return;
-			}
-			
-			var grown = new Action<T>[_listeners.Length * 2];
-			Array.Copy(_listeners, grown, _countListeners);
-			_listeners = grown;
-		}
-	}
-	
-	internal sealed class EventContainer : IEventContainer
-	{
-		private Action[] _listeners = new Action[1];
-		private int _countListeners;
+            EnsureCapacity();
 
-		private Action[] _listenersInvoking = Array.Empty<Action>();
-		private int _countListenersInvoking;
+            var token = ++_nextToken;
+            _entries[_count++] = new Entry
+            {
+                Token = token,
+                StateCallback = callback,
+                State = state,
+                Invoker = StatefulInvoker<TState, T>.Invoke
+            };
+            _activeCount++;
 
-		private int _depthInvokingListeners;
+            return token;
+        }
 
-		public void Add(Action callback)
-		{
-			EnsureListenersCapacity();
-			
-			_listeners[_countListeners] = callback;
+        public void Remove(int token)
+        {
+            if (token <= 0)
+            {
+                return;
+            }
 
-			_countListeners += 1;
-		}
+            for (var i = 0; i < _count; i++)
+            {
+                if (_entries[i].Token != token)
+                {
+                    continue;
+                }
 
-		public void Remove(Action callback)
-		{
-			for (var indexListener = _countListeners - 1; indexListener >= 0; indexListener--)
-			{
-				if (_listeners[indexListener] != callback)
-				{
-					continue;
-				}
-				
-				_countListeners -= 1;
-				
-				_listeners[indexListener] = _listeners[_countListeners];
-				_listeners[_countListeners] = null;
-				
-				return;
-			}
+                _activeCount--;
 
-			if (_depthInvokingListeners > 0)
-			{
-				for (int indexInvoking = _countListenersInvoking - 1; indexInvoking >= 0; indexInvoking--)
-				{
-					if (_listenersInvoking[indexInvoking] != callback)
-					{
-						continue;
-					}
-					
-					_listenersInvoking[indexInvoking] = null;
+                if (_invokeDepth > 0)
+                {
+                    _entries[i] = default;
+                    _hasRemovals = true;
+                }
+                else
+                {
+                    _count--;
+                    if (i < _count)
+                    {
+                        Array.Copy(_entries, i + 1, _entries, i, _count - i);
+                    }
 
-					return;
-				}
-			}
-		}
+                    _entries[_count] = default;
+                }
 
-		public void RemoveRaw(Action callback)
-		{
-			Remove(callback);
-		}
+                return;
+            }
+        }
 
-		public void Invoke()
-		{
-			SwapToInvoking();
-			
-			_depthInvokingListeners += 1;
-			
-			try
-			{
-				for (int indexInvoking = 0; indexInvoking < _countListenersInvoking; indexInvoking++)
-				{
-					_listenersInvoking[indexInvoking]?.Invoke();
-				}
-			}
-			finally
-			{
-				_depthInvokingListeners -= 1;
-				
-				if (_depthInvokingListeners <= 0)
-				{
-					SwapFromInvoking();
-				}
-			}
-		}
+        public void Invoke(in T value)
+        {
+            if (_activeCount == 0)
+            {
+                return;
+            }
 
-		[MethodImpl(MethodImplOptions.AggressiveInlining)]
-		private void SwapToInvoking()
-		{
-			(_listeners, _listenersInvoking) = (_listenersInvoking, _listeners);
-			(_countListeners, _countListenersInvoking) = (0, _countListeners);
+            var count = _count;
+            _invokeDepth++;
 
-			if (_listeners.Length < _countListenersInvoking)
-			{
-				_listeners = new Action[_countListenersInvoking];
-			}
-		}
+            try
+            {
+                for (var i = 0; i < count; i++)
+                {
+                    var entry = _entries[i];
+                    if (entry.Callback != null)
+                    {
+                        entry.Callback(in value);
+                    }
+                    else if (entry.Invoker != null)
+                    {
+                        entry.Invoker(entry.StateCallback, entry.State, in value);
+                    }
+                }
+            }
+            finally
+            {
+                _invokeDepth--;
 
-		[MethodImpl(MethodImplOptions.AggressiveInlining)]
-		private void SwapFromInvoking()
-		{
-			for (var indexInvoking = 0; indexInvoking < _countListenersInvoking; indexInvoking++)
-			{
-				if (_listenersInvoking[indexInvoking] == null)
-				{
-					continue;
-				}
-				
-				EnsureListenersCapacity();
-				
-				_listeners[_countListeners] = _listenersInvoking[indexInvoking];
-				_listenersInvoking[indexInvoking] = null;
+                if (_invokeDepth == 0 && _hasRemovals)
+                {
+                    Compact();
+                }
+            }
+        }
 
-				_countListeners += 1;
-			}
-			
-			_countListenersInvoking = 0;
-		}
+        public void Clear()
+        {
+            if (_count == 0)
+            {
+                return;
+            }
 
-		[MethodImpl(MethodImplOptions.AggressiveInlining)]
-		private void EnsureListenersCapacity()
-		{
-			if (_countListeners < _listeners.Length)
-			{
-				return;
-			}
-			
-			var grown = new Action[_listeners.Length * 2];
-			Array.Copy(_listeners, grown, _countListeners);
-			
-			_listeners = grown;
-		}
-	}
+            Array.Clear(_entries, 0, _count);
+            _activeCount = 0;
+
+            if (_invokeDepth > 0)
+            {
+                _hasRemovals = true;
+                return;
+            }
+
+            _count = 0;
+            _hasRemovals = false;
+        }
+
+        private void Compact()
+        {
+            var write = 0;
+            for (var read = 0; read < _count; read++)
+            {
+                if (_entries[read].Token == 0)
+                {
+                    continue;
+                }
+
+                if (write != read)
+                {
+                    _entries[write] = _entries[read];
+                }
+
+                write++;
+            }
+
+            if (write < _count)
+            {
+                Array.Clear(_entries, write, _count - write);
+            }
+
+            _count = write;
+            _hasRemovals = false;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private void EnsureCapacity()
+        {
+            if (_count < _entries.Length)
+            {
+                return;
+            }
+
+            var nextSize = _entries.Length == 0 ? 2 : _entries.Length * 2;
+            var next = new Entry[nextSize];
+            if (_count > 0)
+            {
+                Array.Copy(_entries, 0, next, 0, _count);
+            }
+
+            _entries = next;
+        }
+    }
+
+    internal sealed class EventContainer : IEventContainer
+    {
+        private struct Entry
+        {
+            public int Token;
+            public Action Callback;
+            public Delegate StateCallback;
+            public object State;
+            public Action<Delegate, object> Invoker;
+        }
+
+        private Entry[] _entries = new Entry[2];
+        private int _count;
+        private int _activeCount;
+        private int _nextToken;
+        private int _invokeDepth;
+        private bool _hasRemovals;
+
+        public int ListenerCount => _activeCount;
+
+        public int Add(Action callback)
+        {
+            if (callback == null)
+            {
+                throw new ArgumentNullException(nameof(callback));
+            }
+
+            EnsureCapacity();
+
+            var token = ++_nextToken;
+            _entries[_count++] = new Entry
+            {
+                Token = token,
+                Callback = callback
+            };
+            _activeCount++;
+
+            return token;
+        }
+
+        public int Add<TState>(TState state, Action<TState> callback) where TState : class
+        {
+            if (callback == null)
+            {
+                throw new ArgumentNullException(nameof(callback));
+            }
+
+            EnsureCapacity();
+
+            var token = ++_nextToken;
+            _entries[_count++] = new Entry
+            {
+                Token = token,
+                StateCallback = callback,
+                State = state,
+                Invoker = StatefulInvoker<TState>.Invoke
+            };
+            _activeCount++;
+
+            return token;
+        }
+
+        public void Remove(int token)
+        {
+            if (token <= 0)
+            {
+                return;
+            }
+
+            for (var i = 0; i < _count; i++)
+            {
+                if (_entries[i].Token != token)
+                {
+                    continue;
+                }
+
+                _activeCount--;
+
+                if (_invokeDepth > 0)
+                {
+                    _entries[i] = default;
+                    _hasRemovals = true;
+                }
+                else
+                {
+                    _count--;
+                    if (i < _count)
+                    {
+                        Array.Copy(_entries, i + 1, _entries, i, _count - i);
+                    }
+
+                    _entries[_count] = default;
+                }
+
+                return;
+            }
+        }
+
+        public void Invoke()
+        {
+            if (_activeCount == 0)
+            {
+                return;
+            }
+
+            var count = _count;
+            _invokeDepth++;
+
+            try
+            {
+                for (var i = 0; i < count; i++)
+                {
+                    var entry = _entries[i];
+                    if (entry.Callback != null)
+                    {
+                        entry.Callback();
+                    }
+                    else if (entry.Invoker != null)
+                    {
+                        entry.Invoker(entry.StateCallback, entry.State);
+                    }
+                }
+            }
+            finally
+            {
+                _invokeDepth--;
+
+                if (_invokeDepth == 0 && _hasRemovals)
+                {
+                    Compact();
+                }
+            }
+        }
+
+        public void Clear()
+        {
+            if (_count == 0)
+            {
+                return;
+            }
+
+            Array.Clear(_entries, 0, _count);
+            _activeCount = 0;
+
+            if (_invokeDepth > 0)
+            {
+                _hasRemovals = true;
+                return;
+            }
+
+            _count = 0;
+            _hasRemovals = false;
+        }
+
+        private void Compact()
+        {
+            var write = 0;
+            for (var read = 0; read < _count; read++)
+            {
+                if (_entries[read].Token == 0)
+                {
+                    continue;
+                }
+
+                if (write != read)
+                {
+                    _entries[write] = _entries[read];
+                }
+
+                write++;
+            }
+
+            if (write < _count)
+            {
+                Array.Clear(_entries, write, _count - write);
+            }
+
+            _count = write;
+            _hasRemovals = false;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private void EnsureCapacity()
+        {
+            if (_count < _entries.Length)
+            {
+                return;
+            }
+
+            var nextSize = _entries.Length == 0 ? 2 : _entries.Length * 2;
+            var next = new Entry[nextSize];
+            if (_count > 0)
+            {
+                Array.Copy(_entries, 0, next, 0, _count);
+            }
+
+            _entries = next;
+        }
+    }
 }

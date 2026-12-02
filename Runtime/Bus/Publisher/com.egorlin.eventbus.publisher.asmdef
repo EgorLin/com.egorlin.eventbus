@@ -1,6 +1,6 @@
 {
     "name": "com.egorlin.eventbus.publisher",
-    "rootNamespace": "",
+    "rootNamespace": "EgorLin.EventBus.Bus",
     "references": [
         "GUID:8b2e4327d97bafadf82241b2c3ab2482"
     ],
@@ -12,5 +12,5 @@
     "autoReferenced": true,
     "defineConstraints": [],
     "versionDefines": [],
-    "noEngineReferences": false
+    "noEngineReferences": true
 }
